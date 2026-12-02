@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS codex_reset_delivery(id TEXT PRIMARY KEY);

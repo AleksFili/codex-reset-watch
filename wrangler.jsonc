@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "codex-reset-watch",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-12-02",
+  "vars": {
+    "DISPLAY_TIME_ZONE": "Europe/Minsk"
+  },
+  "triggers": {
+    "crons": [
+      "*/20 * * * *"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "codex-reset-watch",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ]
+}
