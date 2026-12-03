@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { runResetWatch } from './codex-resets.mjs';
+import { contextStart, contextEnd, runResetWatch } from './codex-resets.mjs';
 
 export async function runLocalWatch(env = process.env, options = {}) {
   for (const key of ['TG_TOKEN', 'TG_CHAT_ID']) {
@@ -14,11 +14,15 @@ export async function runLocalWatch(env = process.env, options = {}) {
     db.exec(schema);
     const insert = db.prepare('INSERT OR IGNORE INTO codex_reset_delivery(id) VALUES(?)');
     const remove = db.prepare('DELETE FROM codex_reset_delivery WHERE id=?');
+    const readContext = db.prepare('SELECT id FROM codex_reset_delivery WHERE id >= ? AND id < ? ORDER BY id');
     const delivery = {
+      readContext: since => readContext.all(contextStart(since), contextEnd).map(row => row.id),
+      remember: key => insert.run(key),
       claim: id => insert.run(id).changes > 0,
       release: id => remove.run(id)
     };
-    return await runResetWatch(env, { ...options, delivery });
+    const { sent } = await runResetWatch(env, { ...options, delivery });
+    return { sent };
   } finally {
     db.close();
   }

@@ -53,36 +53,75 @@ function resetWindow(text, at, display, zoneLabel) {
   return prefix + '<b>' + display.format(wallTime - offset * 3_600_000) + '</b> ' + zoneLabel + (!clock ? ' (к концу дня по тихоокеанскому времени).' : '.');
 }
 
-export function resetAlerts(posts, timeZone = 'Europe/Minsk') {
+const CONTEXT_MAX_AGE = 2 * DAY;
+const CONTEXT_PREFIX = 'context:';
+const CONTEXT_END = 'context;';
+export const contextStart = at => CONTEXT_PREFIX + String(Math.max(0, at)).padStart(13, '0');
+export const contextEnd = CONTEXT_END;
+export const contextKey = alert => /:(?:announced|confirmed)$/.test(alert.id)
+  ? contextStart(alert.at) + ':' + alert.id : null;
+function contextEvent(key) {
+  const match = /^context:(\d{13}):(\d+):(announced|confirmed)$/.exec(key);
+  return match && { id: match[2], at: new Date(Number(match[1])).toISOString(), event: match[3] };
+}
+
+export function resetAlerts(posts, timeZone = 'Europe/Minsk', context = []) {
   const display = formatDate(timeZone);
   const zoneLabel = timeZone === 'Europe/Minsk' ? 'по Минску' : '(' + display.resolvedOptions().timeZone + ')';
   const alerts = [];
   let pending = null;
-  for (const post of [...posts].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+  const current = [...posts];
+  const ids = new Set(current.map(post => post.id));
+  const remembered = context.map(contextEvent).filter(post => post && !ids.has(post.id));
+  // Stored decisions from missing posts restore context, but never create alerts on their own.
+  for (const post of [...remembered, ...current].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+    if (post.event) {
+      pending = post.event === 'announced' ? { at: Date.parse(post.at), id: post.id } : null;
+      continue;
+    }
     if (!/^\d+$/.test(post.id) || typeof post.text !== 'string') continue;
     const at = Date.parse(post.at);
     if (!Number.isFinite(at)) continue;
-    const { text } = post;
+    const text = post.text.replace(/[’‘]/g, "'");
     const url = 'https://x.com/thsottiaux/status/' + post.id;
     const plans = [...new Set(text.match(/\b(?:Go|Plus|Pro|Business|Enterprise)\b/g))];
     const scope = plans.length ? '\n<b>Тарифы:</b> ' + plans.join(', ') + '.' : '';
     const add = (kind, title, body) => alerts.push({ id: post.id + ':' + kind, at, text: title + '\n\n' + body + scope + '\n\n<a href="' + url + '">Пост Тибо в X</a>' });
     const postedAt = 'Сообщение опубликовано <b>' + display.format(at) + '</b> ' + zoneLabel + '.';
     const banked = /\bbanked reset\b/i.test(text);
-    const contextualConfirmation = pending !== null && at - pending < 2 * DAY
-      && /\b(?:propagat\w*|reset)\b[^.!?]{0,100}\b(?:all done|fully propagated|complete[sd]?)\b/i.test(text);
-    if (contextualConfirmation || /\b(?:usage limits? (?:have|has) (?:now )?been reset|(?:we|I) (?:have |'ve )?reset (?:the |your |usage |Codex )*limits|global reset (?:is (?:done|complete)|has completed))\b/i.test(text)) {
+    const hasPending = pending !== null && at >= pending.at && at - pending.at < CONTEXT_MAX_AGE;
+    const notGlobal = /\b(?:password|factory|phone|device|personal|my own|your account|banked)\s+reset\b/i;
+    const negated = /\b(?:not|never|if|once|when|until|unless|whether|almost|nearly|soon|should|would|might|may|will|planned|expected|scheduled)\b/i;
+    const isExplicitGlobal = line => /\b(?:Codex|ChatGPT Work|all paid (?:users|accounts|plans|subscriptions)|for everyone)\b/i.test(line);
+    const subject = text.split(/\n\s*(?:[^\n]{1,65}\s+\(@[A-Za-z0-9_]+\))(?=\s|$)/u)[0];
+    const sentences = subject.replace(/https?:\/\/\S+/gi, '').split(/[\n.!?;]+/).filter(Boolean);
+    const resetObject = String.raw`(?:(?:(?:the|all|everyone's|your|our|current|weekly|Codex|ChatGPT Work|rate|usage)\s+){0,5}limits?|(?:(?:the|all|everyone's|your|our|weekly|Codex|ChatGPT Work)\s+){0,4}usage)`;
+    const resetVerb = new RegExp(String.raw`\b(?:(?:we|I)(?:'ve| have)(?: now| just)? reset ${resetObject}|reset (?:the |all |everyone's )?(?:Codex )?(?:rate|usage) limits? (?:for|to|alongside))\b`, 'i');
+    const explicitConfirmation = sentences.some(line => !notGlobal.test(line) && !negated.test(line)
+      && (resetVerb.test(line) || /\b(?:usage limits? (?:(?:have|has) (?:now |just )?been|(?:are|is) (?:now |already )?|(?:were|was) (?:just )?)\s*reset|(?:we|I) (?:have |just |have just )?reset (?:the |everyone's |usage |Codex )*limits|(?:we|I)'ve (?:now |just )?reset (?:the |everyone's |usage |Codex )*limits|(?:global|codex(?: usage(?: limits?)?)?) reset (?:(?:is|was) (?:now )?(?:done|complete)|has (?:now )?(?:landed|completed|finished))|reset (?:all|everyone's) (?:usage |rate )?limits|all reset for everyone|reset(?:s)? (?:has been |(?:was |is )?all )?(?:fully )?propagated|(?:the |global |full )reset has been processed|full reset (?:was )?applied)\b/i.test(line)
+        || (isExplicitGlobal(line) || /\bCodex\b/i.test(subject)) && /(?:^|[,;:])\s*reset\s+(?:the\s+)?(?:rate\s+|usage\s+)?limits\b/i.test(line)
+        || /\b(?:holiday gift: reset (?:rate|usage) limits|let Codex reset its own (?:rate|usage) limits(?: across all plans)?)\b/i.test(line)
+        || /^reset (?:the )?(?:rate|usage) limits?\b/i.test(line)
+          && /\b(?:all paid|for everyone|Codex|ChatGPT Work)\b/i.test(subject)));
+    const contextualConfirmation = hasPending && sentences.some(line => !notGlobal.test(line) && !negated.test(line)
+      && (/\b(?:the reset (?:(?:is|was) (?:now )?(?:done|complete|finished)|has (?:landed|completed|finished))|reset(?:'s| is) (?:now )?done|propagat\w*[^.!?]{0,70}\b(?:all done|fully propagated|complete[sd]?))\b/i.test(line)
+        || /\ball propagated\b/i.test(line) && /\breset\b/i.test(subject)
+        || (post.in_reply_to_tweet_id === pending.id || post.conversation_id === pending.id)
+          && /^\s*(?:and\s+)?(?:it(?:'s| is) done|done(?: and dusted)?|all done)[\s✅🎉]*$/iu.test(line)));
+    const deliberatelyExplicit = !banked && /\bside of reset[?.!]\s*it(?:'s| is) done\b/i.test(text);
+    if (contextualConfirmation || explicitConfirmation || deliberatelyExplicit) {
       add('confirmed', '✅ <b>Codex: сброс лимитов подтверждён</b>', postedAt);
       pending = null;
     }
-    const announcement = text.match(/\b(?:global reset (?:today|tomorrow)|(?:today|tomorrow),?\s+(?:we(?:'ll| will)? )?reset again|(?:usage )?limits? (?:will|are going to) be (?:fully )?reset|(?:we will|we'll|we are going to) reset (?:the |your |usage |Codex )*limits|(?:another|new) (?:usage )?(?:limit )?reset (?:will|should|lands?))\b/i);
-    if (announcement) {
+    const announcement = subject.match(/\b(?:(?:we are|we're) (?:once again )?reset+t?ing (?:the |rate |usage )*(?:usage|limits?)\b|reset button pressed,?\s+(?:you )?should see it|(?:full|global) reset (?:of your (?:usage|rate) limits )?(?:for (?:ChatGPT Work and Codex|Codex and ChatGPT Work)[.\s]+)?propagating|(?:another|new) (?:usage )?(?:limit )?reset for (?:all |our |paid )*(?:(?:ChatGPT Work and )?Codex|ChatGPT Work)|reset day today|today is a reset|(?:global|codex) reset landing\b|we(?:'ll| will) do (?:another|a)\s+(?:performative\s+)?reset (?:on |this |today|tomorrow)|(?:full|global)(?: (?:usage|limit))? reset (?:within|in the next|later today)|(?:your )?(?:Codex and ChatGPT Work|ChatGPT Work and Codex|Codex usage) reset (?:will |should )?(?:land|start|happen)|we (?:(?:will|are going to) do |(?:will|are going to) (?:be )?reset(?:t?ing)? )(?:(?:a |the )?(?:global |full )(?:usage )?reset|(?:rate |usage )?limits?)|(?:global|codex(?: usage(?: limits?)?)?) reset (?:today|tomorrow|tonight|is (?:scheduled|planned)|will (?:land|happen|roll out))|(?:today|tomorrow),?\s+(?:we(?:'ll| will)? )?reset again|(?:usage )?limits? (?:will|are going to) be (?:fully )?reset|(?:we will|we'll|we are going to) reset (?:the |your |usage |Codex )*limits|(?:another|new) (?:usage )?(?:limit )?reset (?:will|should|lands?))\b/i);
+    if (announcement && !announcement[0].match(/\b(?:if|not|might)\b/i)
+      && !/\b(?:not|if|whether|only if|maybe|might)\s*$/i.test(text.slice(Math.max(0, announcement.index - 24), announcement.index))) {
       add('announced', '📣 <b>Codex: анонсирован сброс лимитов</b>', resetWindow(text.slice(announcement.index), at, display, zoneLabel));
-      pending = at;
+      pending = { at, id: post.id };
     }
-    if (banked && /\b(?:banked reset (?:is (?:now )?(?:online|available)|(?:has|have) been (?:added|granted))|(?:added|granted) (?:one |a |an? additional )?banked reset)\b/i.test(text)) {
+    if (banked && /\b(?:banked reset (?:is (?:now )?(?:online|available)|(?:has|have) (?:landed|been (?:added|granted)))|(?:added|granted) (?:one |a |an? additional )?banked reset)\b/i.test(text)) {
       add('banked-available', '🎁 <b>Codex: выдан сохранённый сброс</b>', postedAt);
-    } else if (banked && /\b(?:will be adding|'ll be adding|will (?:add|grant)|'ll (?:add|grant))\b/i.test(text)) {
+    } else if (banked && /\b(?:will be adding|'ll be adding|will (?:add|grant)|'ll (?:add|grant)|banked reset (?:will be there|will land|lands?))\b/i.test(text)) {
       add('banked-announced', '📣 <b>Codex: анонсирован сохранённый сброс</b>', postedAt);
     }
   }
@@ -100,6 +139,14 @@ function d1Delivery(db) {
     async claim(id) {
       const row = await db.prepare('INSERT OR IGNORE INTO codex_reset_delivery(id) VALUES(?)').bind(id).run();
       return row.meta.changes > 0;
+    },
+    async readContext(since) {
+      const rows = await db.prepare('SELECT id FROM codex_reset_delivery WHERE id >= ? AND id < ? ORDER BY id')
+        .bind(contextStart(since), contextEnd).all();
+      return rows.results.map(row => row.id);
+    },
+    async remember(key) {
+      await db.prepare('INSERT OR IGNORE INTO codex_reset_delivery(id) VALUES(?)').bind(key).run();
     },
     async release(id) {
       await db.prepare('DELETE FROM codex_reset_delivery WHERE id=?').bind(id).run();
@@ -126,9 +173,15 @@ export async function runResetWatch(env, {
   for (const post of [...(rss.value ?? []), ...(json.value ?? [])]) {
     if (post && typeof post.text === 'string' && Number.isFinite(Date.parse(post.at))) posts.set(post.id, post);
   }
+  const context = await delivery.readContext?.(now - CONTEXT_MAX_AGE) ?? [];
+  const alerts = resetAlerts(posts.values(), env.DISPLAY_TIME_ZONE, context);
   let sent = 0;
-  for (const alert of resetAlerts(posts.values(), env.DISPLAY_TIME_ZONE)) {
+  let matched = 0;
+  for (const alert of alerts) {
+    const key = contextKey(alert);
+    if (key && alert.at >= now - CONTEXT_MAX_AGE && alert.at <= now) await delivery.remember?.(key);
     if (alert.at < now - DAY || alert.at > now) continue;
+    matched += 1;
     if (!await delivery.claim(alert.id)) continue;
     try {
       await send(env, 'sendMessage', { chat_id: env.TG_CHAT_ID, text: alert.text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
@@ -140,5 +193,5 @@ export async function runResetWatch(env, {
       throw error;
     }
   }
-  return { sent };
+  return { sent, matched, posts: posts.size };
 }

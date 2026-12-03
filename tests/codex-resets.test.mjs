@@ -31,7 +31,7 @@ test('reads RSS items, strips markup and keeps only direct posts from Tibo', () 
 });
 test('deduplicates repeated runs and retries a send that Telegram rejected', async () => {
   const claimed = new Set();
-  const DB = { prepare(sql) { return { bind(id) { return { async run() {
+  const DB = { prepare(sql) { return { bind(id, end) { return { async all() { return { results: [...claimed].filter(key => key >= id && key < end).map(id => ({ id })) }; }, async run() {
     if (sql.startsWith('DELETE')) { claimed.delete(id); return; }
     const changed = !claimed.has(id);
     claimed.add(id);
@@ -54,4 +54,56 @@ test('deduplicates repeated runs and retries a send that Telegram rejected', asy
   await runResetWatch({ DB }, options);
   await runResetWatch({ DB }, options);
   assert.equal(sent.length, 3);
+});
+
+const confirmation = {
+  id: '2128395632465576043', at: '2026-12-03T07:47:17.000Z',
+  text: 'My dot just confirmed that the reset is done'
+};
+test('December 3 confirmation uses announcement context, not the upstream label', () => {
+  const input = [first, second, { ...confirmation, kind: 'other' }];
+  assert.deepEqual(resetAlerts(input).slice(-2).map(alert => alert.id),
+    [second.id + ':announced', confirmation.id + ':confirmed']);
+  assert.deepEqual(resetAlerts([confirmation]), []);
+  for (const text of ['The password reset is done', 'If the reset is done, check your limits.',
+    'My dot confirmed that the reset is not done', 'The banked reset is done',
+    'The Dots launch is all done', 'The reset is almost done']) {
+    assert.equal(resetAlerts([second, { ...confirmation, text }]).at(-1)?.id,
+      second.id + ':announced', text);
+  }
+});
+test('persists announcement context when the source rotates and deduplicates the push', async () => {
+  const claims = new Set(), context = new Set(), sent = [];
+  let tweets = [second];
+  let now = Date.parse('2026-12-02T05:00Z');
+  const delivery = {
+    readContext: since => [...context].filter(key => Number(key.split(':')[1]) >= since),
+    remember: key => context.add(key),
+    claim: id => !claims.has(id) && Boolean(claims.add(id)),
+    release: id => claims.delete(id)
+  };
+  const run = () => runResetWatch({}, {
+    now, delivery,
+    fetcher: async url => url.endsWith('/api/feed')
+      ? Response.json({ tweets }) : new Response('<rss><channel></channel></rss>'),
+    send: async (_, __, payload) => sent.push(payload.text)
+  });
+  await run();
+  now = Date.parse('2026-12-03T08:00Z');
+  tweets = [confirmation];
+  assert.equal((await run()).sent, 1);
+  assert.equal((await run()).sent, 0);
+  assert.match(sent.at(-1), /сброс лимитов подтверждён/);
+});
+
+test('separates concrete announcements, confirmations and unrelated historical phrasing', () => {
+  const states = text => resetAlerts([{ ...confirmation, text }]).map(alert => alert.id.split(':').at(-1));
+  assert.deepEqual(states("Global reset landing by EOD PST time. Enjoy"), ['announced']);
+  assert.deepEqual(states("We have now reset usage for all paid subscriptions for ChatGPT Work and Codex."), ['confirmed']);
+  assert.deepEqual(states("Reset all propagated. Enjoy."), ['confirmed']);
+  assert.deepEqual(states("What would you like with your side of reset? It's done."), ['confirmed']);
+  assert.deepEqual(states("You forgot the part where I reset usage twice in the middle"), []);
+  assert.deepEqual(states("Which Codex reset?"), []);
+  assert.deepEqual(states("There is no schedule, only resets"), []);
+  assert.deepEqual(states("The banked reset has landed, I repeat, the banked reset has landed."), ['banked-available']);
 });
