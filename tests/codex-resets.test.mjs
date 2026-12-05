@@ -19,7 +19,7 @@ test('uses Pacific calendar dates and splits confirmation from the next announce
   assert.match(alerts[1].text, /^✅ <b>/);
   assert.match(alerts[0].text, /02\.12\.2026.*03:00/);
   assert.match(alerts[1].text, /подтверждён.*02\.12\.2026.*07:44/s);
-  assert.match(alerts[2].text, /03\.12\.2026.*11:00/);
+  assert.match(alerts[2].text, /завтра к концу дня/);
   assert.equal(resetAlerts([{...second, text: 'all done'}]).length, 0);
   assert.match(resetAlerts([first], 'UTC')[0].text, /<b>02\.12\.2026, 00:00<\/b> \(UTC\)/);
 });
@@ -106,4 +106,20 @@ test('separates concrete announcements, confirmations and unrelated historical p
   assert.deepEqual(states("Which Codex reset?"), []);
   assert.deepEqual(states("There is no schedule, only resets"), []);
   assert.deepEqual(states("The banked reset has landed, I repeat, the banked reset has landed."), ['banked-available']);
+});
+
+test('uses Moscow time and separates publication, vague timing and banked grants', () => {
+  const post = text => ({ id: '2128395632465576043', at: '2026-12-03T07:47:17Z', text });
+  const confirmed = resetAlerts([second, post('My dot just confirmed that the reset is done')]).at(-1);
+  assert.match(confirmed.text, /Тибо подтвердил сброс/);
+  assert.match(confirmed.text, /Опубликовано: <b>03\.12\.2026, 10:47<\/b> МСК/);
+  assert.match(confirmed.text, /личного лимита/);
+  assert.equal(resetAlerts([post('The reset is almost done')]).length, 0);
+  assert.equal(resetAlerts([post('Has the Codex reset completed?')]).length, 0);
+  assert.equal(resetAlerts([post('Codex usage limits will be reset soon')])[0].text.includes('скоро'), true);
+  assert.match(resetAlerts([post('Global reset tomorrow by EOD PST')])[0].text, /04\.12\.2026, 11:00/);
+  assert.doesNotMatch(resetAlerts([post('Global reset tomorrow at 4pm')])[0].text, /\d{2}:\d{2}/);
+  const [banked] = resetAlerts([post('Banked reset is online')]);
+  assert.match(banked.id, /:banked-available$/);
+  assert.match(banked.text, /активировать вручную/);
 });

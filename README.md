@@ -14,11 +14,11 @@ The Worker sends a Telegram message when a reset is announced or confirmed, or w
 
 > 📣 **Codex: анонсирован сброс лимитов**
 >
-> Примерно **02.12.2026, 03:00** по Минску.
+> Около **02.12.2026, 03:00** МСК.
 >
 > [Пост Тибо в X](https://x.com/thsottiaux/status/2127647342405054646)
 
-Messages are in Russian. The default display time zone is `Europe/Minsk`. Set `DISPLAY_TIME_ZONE` in `wrangler.jsonc` to another IANA time zone if needed.
+Messages are in Russian. The default display time zone is `Europe/Moscow`. Set `DISPLAY_TIME_ZONE` in `wrangler.jsonc` to another IANA time zone if needed.
 
 ## How it works
 
@@ -38,7 +38,7 @@ cd codex-reset-watch
 cp .dev.vars.example .env
 ```
 
-Set `TG_TOKEN` and `TG_CHAT_ID` in `.env`. You can also set `DISPLAY_TIME_ZONE` (defaults to `Europe/Minsk`) and `STATE_PATH` (defaults to `codex-reset-watch.sqlite` in the working directory). Keep the SQLite file between runs to avoid repeat alerts.
+Set `TG_TOKEN` and `TG_CHAT_ID` in `.env`. You can also set `DISPLAY_TIME_ZONE` (defaults to `Europe/Moscow`) and `STATE_PATH` (defaults to `codex-reset-watch.sqlite` in the working directory). Keep the SQLite file between runs to avoid repeat alerts.
 
 ```sh
 node --env-file=.env src/cli.mjs
